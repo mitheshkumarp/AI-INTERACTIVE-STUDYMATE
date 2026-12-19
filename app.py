@@ -1,6 +1,7 @@
 import streamlit as st
 from ingest import extract_pages, chunk_pages, store_chunks
-from retrieval import search
+from retrieval import search, relevant_hits
+from llm import answer_question, NOT_AVAILABLE
 
 st.set_page_config(page_title="AI StudyMate", page_icon="📚")
 
@@ -24,19 +25,37 @@ if uploaded_file is not None:
             saved = store_chunks(chunks)
         st.success(f"Saved {saved} chunks to the search index.")
 
-    with st.expander("View chunks"):
-        for c in chunks:
-            st.markdown(f"**{c['file']} | Page {c['page']} | {c['chunk_id']}**")
-            st.write(c["text"])
-
 st.divider()
-st.subheader("Search your PDFs")
-question = st.text_input("Ask a question about your material")
+st.subheader("Ask a question")
+question = st.text_input("Ask about your uploaded material")
 
-if question:
+if st.button("Get answer") and question:
     hits = search(question)
-    if not hits:
-        st.info("Nothing is indexed yet. Upload a PDF and click 'Index this PDF'.")
-    for h in hits:
-        st.markdown(f"**{h['file']} | Page {h['page']}** (distance {h['distance']:.2f})")
-        st.write(h["text"])
+    good = relevant_hits(hits)
+
+    with st.expander("Debug: distances"):
+        for h in hits:
+            st.write(f"{h['file']} | page {h['page']} | distance {h['distance']:.2f}")
+
+    if not good:
+        st.warning(NOT_AVAILABLE)
+    else:
+        with st.spinner("Thinking..."):
+            try:
+                answer = answer_question(question, good)
+            except Exception as e:
+                answer = None
+                st.error(f"The AI request failed: {e}")
+
+        if answer == NOT_AVAILABLE:
+            st.warning(answer)
+        elif answer:
+            st.markdown("### Answer")
+            st.write(answer)
+            st.markdown("### Sources")
+            seen = set()
+            for h in good:
+                key = (h["file"], h["page"])
+                if key not in seen:
+                    seen.add(key)
+                    st.write(f"📄 {h['file']}, page {h['page']}")

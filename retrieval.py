@@ -18,3 +18,9 @@ def search(question, top_k=4):
             "distance": distance,
         })
     return hits
+MAX_DISTANCE = 1.2  # chunks farther than this are treated as not relevant
+
+
+def relevant_hits(hits, max_distance=MAX_DISTANCE):
+    """Keep only the chunks that are close enough to the question."""
+    return [h for h in hits if h["distance"] <= max_distance]
