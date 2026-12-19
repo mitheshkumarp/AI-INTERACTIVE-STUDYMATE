@@ -18,7 +18,7 @@ def search(question, top_k=4):
             "distance": distance,
         })
     return hits
-MAX_DISTANCE = 1.2  # chunks farther than this are treated as not relevant
+MAX_DISTANCE = 0.85  # chunks farther than this are treated as not relevant
 
 
 def relevant_hits(hits, max_distance=MAX_DISTANCE):

@@ -33,7 +33,7 @@ if st.button("Get answer") and question:
     hits = search(question)
     good = relevant_hits(hits)
 
-    with st.expander("Debug: distances"):
+    with st.expander("Debug: distances", expanded=True):
         for h in hits:
             st.write(f"{h['file']} | page {h['page']} | distance {h['distance']:.2f}")
 
@@ -42,9 +42,9 @@ if st.button("Get answer") and question:
     else:
         with st.spinner("Thinking..."):
             try:
-                answer = answer_question(question, good)
+                answer, used_pages = answer_question(question, good)
             except Exception as e:
-                answer = None
+                answer, used_pages = None, []
                 st.error(f"The AI request failed: {e}")
 
         if answer == NOT_AVAILABLE:
@@ -53,8 +53,9 @@ if st.button("Get answer") and question:
             st.markdown("### Answer")
             st.write(answer)
             st.markdown("### Sources")
+            shown = [h for h in good if h["page"] in used_pages] or good
             seen = set()
-            for h in good:
+            for h in shown:
                 key = (h["file"], h["page"])
                 if key not in seen:
                     seen.add(key)
