@@ -1,5 +1,5 @@
 import streamlit as st
-from ingest import extract_pages
+from ingest import extract_pages, chunk_pages
 
 st.set_page_config(page_title="AI StudyMate", page_icon="📚")
 
@@ -12,11 +12,13 @@ if uploaded_file is not None:
     st.success(f"Uploaded: {uploaded_file.name}")
 
     pages = extract_pages(uploaded_file.getvalue(), uploaded_file.name)
-    st.write(f"Total pages: {len(pages)}")
+    chunks = chunk_pages(pages)
 
-    for item in pages:
-        with st.expander(f"Page {item['page']}"):
-            if item["text"]:
-                st.write(item["text"])
-            else:
-                st.warning("No text found on this page (it may be a scanned image).")
+    col1, col2 = st.columns(2)
+    col1.metric("Pages", len(pages))
+    col2.metric("Chunks", len(chunks))
+
+    st.subheader("Chunks")
+    for c in chunks:
+        with st.expander(f"{c['file']} | Page {c['page']} | {c['chunk_id']}"):
+            st.write(c["text"])
