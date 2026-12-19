@@ -50,3 +50,33 @@ def chunk_pages(pages, chunk_size=800, overlap=100):
             start = end - overlap  # step back so chunks overlap
 
     return chunks
+import chromadb
+from chromadb.utils import embedding_functions
+
+_collection = None
+
+
+def get_collection():
+    """Open (or create) the ChromaDB collection. Loaded once, then reused."""
+    global _collection
+    if _collection is None:
+        embedder = embedding_functions.SentenceTransformerEmbeddingFunction(
+            model_name="all-MiniLM-L6-v2"
+        )
+        client = chromadb.PersistentClient(path="chroma_db")
+        _collection = client.get_or_create_collection(
+            name="studymate", embedding_function=embedder
+        )
+    return _collection
+
+
+def store_chunks(chunks):
+    """Save chunks into ChromaDB with their file name and page number."""
+    if not chunks:
+        return 0
+    get_collection().upsert(
+        ids=[c["chunk_id"] for c in chunks],
+        documents=[c["text"] for c in chunks],
+        metadatas=[{"file": c["file"], "page": c["page"]} for c in chunks],
+    )
+    return len(chunks)
