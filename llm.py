@@ -1,12 +1,13 @@
 import os
 import re
+import time
 
 from dotenv import load_dotenv
 from google import genai
 
 load_dotenv()
 
-MODEL = "gemini-3.5-flash-lite"
+MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
 NOT_AVAILABLE = "This information is not available in the uploaded material."
 
 _client = None
@@ -21,6 +22,25 @@ def get_client():
             raise RuntimeError("GEMINI_API_KEY is missing. Add it to .env")
         _client = genai.Client(api_key=api_key)
     return _client
+
+
+def generate_with_retry(prompt):
+    # Try each model up to 3 times when Google says it is busy
+    last_error = None
+    for model in MODELS:
+        for attempt in range(3):
+            try:
+                return get_client().models.generate_content(
+                    model=model, contents=prompt
+                )
+            except Exception as e:
+                last_error = e
+                message = str(e)
+                busy = "503" in message or "UNAVAILABLE" in message or "429" in message
+                if not busy:
+                    raise
+                time.sleep(2 * (attempt + 1))
+    raise last_error
 
 
 def answer_question(question, hits):
@@ -48,7 +68,7 @@ def answer_question(question, hits):
     ]
     prompt = "\n".join(rules)
 
-    response = get_client().models.generate_content(model=MODEL, contents=prompt)
+    response = generate_with_retry(prompt)
     text = (response.text or "").strip()
 
     if "NOT_AVAILABLE" in text:
