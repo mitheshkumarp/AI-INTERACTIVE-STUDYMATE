@@ -13,7 +13,7 @@ STYLE = """
 <style>
 @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;800&display=swap');
 
-.block-container { max-width: 1240px; padding-top: 2.2rem; }
+.block-container { max-width: 1240px; padding-top: 4.5rem; }
 
 .hero-title {
     font-family: 'Bricolage Grotesque', sans-serif;
@@ -43,8 +43,6 @@ STYLE = """
 
 .card {
     background-color: #FFF9D6;
-    background-image: repeating-linear-gradient(
-        to bottom, transparent 0, transparent 27px, #D6E1F5 27px, #D6E1F5 28px);
     border: 1px solid #E6D78A;
     border-radius: 6px;
     padding: 1rem 1.15rem 1.1rem 1.15rem;
