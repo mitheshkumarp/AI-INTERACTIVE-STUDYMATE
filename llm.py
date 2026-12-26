@@ -25,21 +25,27 @@ def get_client():
 
 
 def generate_with_retry(prompt):
-    # Try each model up to 3 times when Google says it is busy
+    # Try each model up to 2 times when Google says it is busy
     last_error = None
     for model in MODELS:
-        for attempt in range(3):
+        for attempt in range(2):
+            started = time.perf_counter()
             try:
-                return get_client().models.generate_content(
+                result = get_client().models.generate_content(
                     model=model, contents=prompt
                 )
+                took = time.perf_counter() - started
+                print(f"[llm] {model} attempt {attempt + 1} took {took:.1f}s")
+                return result
             except Exception as e:
+                took = time.perf_counter() - started
+                print(f"[llm] {model} attempt {attempt + 1} failed after {took:.1f}s")
                 last_error = e
                 message = str(e)
                 busy = "503" in message or "UNAVAILABLE" in message or "429" in message
                 if not busy:
                     raise
-                time.sleep(2 * (attempt + 1))
+                time.sleep(1.5)
     raise last_error
 
 
@@ -56,6 +62,7 @@ def answer_question(question, hits):
         "- Do not use any outside knowledge.",
         "- If the context does not contain the answer, reply with exactly: NOT_AVAILABLE",
         "- Explain in simple, clear language.",
+        "- Keep the answer short: at most about 120 words, or a short list, unless the question asks for detail.",
         '- Do not start with phrases like "Based on the context". Answer directly.',
         "- If the context gives specific values or numbers (such as defaults or limits), include them.",
         "- If the context says different things about the same point, mention both.",
