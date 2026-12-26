@@ -140,16 +140,20 @@ def get_answer(question):
 
 def get_summary():
     time.sleep(1)
-    return (
-        "**Key points (placeholder)**\n"
-        "- Active Directory stores users, groups and computers as objects in a hierarchy.\n"
-        "- Group Policy applies settings in the order Local, Site, Domain, OU.\n"
-        "- Five FSMO roles are spread across domain controllers.\n"
-        "- CI/CD checks every pipeline step before the next one runs.\n\n"
-        "**Quick revision**\n"
-        "- Hard quota blocks users, soft quota only warns.\n"
-        "- IMAP keeps mail on the server, POP3 downloads it."
-    )
+    return {
+        "topics": ["Active Directory", "Group Policy", "FSMO roles", "CI/CD", "FSRM"],
+        "key_points": [
+            "Active Directory stores users, groups and computers as objects in a hierarchy.",
+            "Group Policy applies settings in the order Local, Site, Domain, OU.",
+            "Five FSMO roles are spread across domain controllers.",
+            "CI/CD checks every pipeline step before the next one runs.",
+        ],
+        "revision": [
+            "Hard quota blocks users, soft quota only warns.",
+            "IMAP keeps mail on the server, POP3 downloads it.",
+            "An A record maps a name to an IP address.",
+        ],
+    }
 
 
 def get_quiz():
@@ -157,13 +161,26 @@ def get_quiz():
 
 
 # ---------- Sidebar: upload and process ----------
+STARTERS = [
+    "What is FSMO?",
+    "Explain the LSDOU order",
+    "POP3 versus IMAP",
+    "What is the weather today?",
+]
+
+
+def pick_starter(text):
+    st.session_state.pending = text
+
+
 with st.sidebar:
-    st.header("Your notes")
+    st.header(":material/folder_open: Your notes")
     uploaded_file = st.file_uploader("Upload a PDF", type="pdf")
 
     process_clicked = st.button(
         "Process document",
         type="primary",
+        icon=":material/play_arrow:",
         disabled=uploaded_file is None,
         width="stretch",
     )
@@ -174,17 +191,21 @@ with st.sidebar:
 
     # Status indicator
     doc = st.session_state.doc
+    st.markdown("**Status**")
     if uploaded_file is None:
-        st.info("No PDF uploaded yet.")
+        st.badge("No PDF uploaded", icon=":material/upload_file:", color="gray")
     elif doc and doc["name"] == uploaded_file.name:
-        st.success(f"Ready: {doc['name']}")
+        st.badge("Ready", icon=":material/check_circle:", color="green")
+        st.caption(doc["name"])
         c1, c2 = st.columns(2)
-        c1.metric("Pages", doc["pages"])
-        c2.metric("Chunks", doc["chunks"] if doc["chunks"] is not None else "-")
+        c1.metric("Pages", doc["pages"], border=True)
+        c2.metric("Chunks", doc["chunks"] if doc["chunks"] is not None else "-", border=True)
     else:
-        st.warning(f"Uploaded: {uploaded_file.name}. Click Process document.")
+        st.badge("Not processed yet", icon=":material/hourglass_top:", color="orange")
+        st.caption(uploaded_file.name)
 
-    if st.button("Clear chat", width="stretch"):
+    st.divider()
+    if st.button("Clear chat", icon=":material/delete:", width="stretch"):
         st.session_state.messages = []
         st.rerun()
 
@@ -194,34 +215,50 @@ with st.sidebar:
 ready = st.session_state.doc is not None
 
 # ---------- Main page ----------
-st.title("📚 AI StudyMate")
-st.caption("Answers come only from your uploaded PDF, with the page number shown.")
+st.title(":material/menu_book: AI StudyMate")
+st.markdown(
+    "Ask questions, get summaries and practise quizzes, all from your own PDF.  \n"
+    ":green-badge[:material/verified: Answers only from your PDF] "
+    ":blue-badge[:material/format_list_numbered: Page citations] "
+    ":orange-badge[:material/quiz: Quizzes] "
+    ":violet-badge[:material/monitoring: Progress tracking]"
+)
 
 tab_chat, tab_summary, tab_quiz, tab_progress = st.tabs(
-    ["💬 Chat Q&A", "📝 Summary", "🧪 Quiz", "📊 Progress"]
+    [
+        ":material/chat: Chat",
+        ":material/summarize: Summary",
+        ":material/quiz: Quiz",
+        ":material/monitoring: Progress",
+    ]
 )
 
 
 def show_message(m):
     # Writes one message into the current chat bubble
     if m.get("kind") == "notice":
-        st.warning(m["content"])
+        st.warning(m["content"], icon=":material/block:")
     else:
         st.write(m["content"])
         for s in m.get("sources", []):
-            st.caption(f"Source: {s['file']}, page {s['page']}")
+            st.caption(f":material/menu_book: {s['file']}, page {s['page']}")
 
 
-# ----- Tab 1: Chat Q&A -----
+USER_AVATAR = ":material/school:"
+BOT_AVATAR = ":material/auto_stories:"
+
+# ----- Tab 1: Chat -----
 with tab_chat:
     left, right = st.columns([2, 1], gap="large")
 
     with left:
         history = st.container()
-        prompt = st.chat_input(
+        typed = st.chat_input(
             "Ask a question about your notes" if ready else "Process a PDF first",
             disabled=not ready,
         )
+
+    prompt = typed or st.session_state.pop("pending", None)
 
     with right:
         source_box = st.container(border=True)
@@ -231,30 +268,39 @@ with tab_chat:
     seed = asked + (1 if prompt else 0)
 
     with break_box:
-        st.markdown("**Brain break**")
+        st.markdown(":material/extension: **Brain break**")
         st.caption("Something to chew on while you wait.")
-        for i, p in enumerate(pick_puzzles(seed)):
+        for p in pick_puzzles(seed):
             st.write(p["q"])
             with st.expander("Show answer"):
                 st.write(p["a"])
 
     with history:
         if not ready:
-            st.info("Upload a PDF in the sidebar and click Process document to start.")
+            st.info("Upload a PDF in the sidebar and click Process document to start.", icon=":material/info:")
         elif not st.session_state.messages and not prompt:
-            st.info('Ask something like "What is FSMO?". Try "What is the weather today?" to see the not-available message.')
+            st.markdown("**Try asking**")
+            cols = st.columns(2)
+            for i, text in enumerate(STARTERS):
+                cols[i % 2].button(
+                    text,
+                    key=f"starter_{i}",
+                    on_click=pick_starter,
+                    args=(text,),
+                    width="stretch",
+                )
+            st.caption("The last one is off-topic, to show the not-available message.")
 
         for m in st.session_state.messages:
-            with st.chat_message(m["role"], avatar="🧑‍🎓" if m["role"] == "user" else "📚"):
+            with st.chat_message(m["role"], avatar=USER_AVATAR if m["role"] == "user" else BOT_AVATAR):
                 show_message(m)
 
         if prompt:
-            user_msg = {"role": "user", "content": prompt}
-            with st.chat_message("user", avatar="🧑‍🎓"):
+            with st.chat_message("user", avatar=USER_AVATAR):
                 st.write(prompt)
-            st.session_state.messages.append(user_msg)
+            st.session_state.messages.append({"role": "user", "content": prompt})
 
-            with st.chat_message("assistant", avatar="📚"):
+            with st.chat_message("assistant", avatar=BOT_AVATAR):
                 try:
                     with st.spinner("Searching your notes..."):
                         reply = get_answer(prompt)
@@ -264,7 +310,7 @@ with tab_chat:
                     st.error(f"Something went wrong: {e}")
 
     with source_box:
-        st.markdown("**Source**")
+        st.markdown(":material/menu_book: **Source**")
         last = next(
             (m for m in reversed(st.session_state.messages) if m["role"] == "assistant"),
             None,
@@ -273,7 +319,7 @@ with tab_chat:
             s = last["sources"][0]
             st.metric("Page number", s["page"])
             st.caption(f"File: {s['file']}")
-            st.write(s["excerpt"])
+            st.markdown(f"> {s['excerpt']}")
             if len(last["sources"]) > 1:
                 others = ", ".join(str(x["page"]) for x in last["sources"][1:])
                 st.caption(f"Also used: page {others}")
@@ -286,15 +332,31 @@ with tab_chat:
 with tab_summary:
     st.subheader("Summary of your notes")
     if not ready:
-        st.info("Process a PDF first.")
+        st.info("Process a PDF first.", icon=":material/info:")
     else:
         st.caption(f"Document: {st.session_state.doc['name']}")
-        if st.button("Generate summary"):
+        if st.button("Generate summary", type="primary", icon=":material/auto_awesome:"):
             with st.spinner("Writing the summary..."):
                 st.session_state.summary = get_summary()
-        if st.session_state.summary:
-            with st.container(border=True):
-                st.markdown(st.session_state.summary)
+
+        summary = st.session_state.summary
+        if summary:
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Topics", len(summary["topics"]), border=True)
+            k2.metric("Key points", len(summary["key_points"]), border=True)
+            k3.metric("Revision points", len(summary["revision"]), border=True)
+
+            st.markdown(" ".join(f":blue-badge[{t}]" for t in summary["topics"]))
+
+            col_a, col_b = st.columns(2, gap="large")
+            with col_a.container(border=True):
+                st.markdown(":material/lightbulb: **Key points**")
+                for point in summary["key_points"]:
+                    st.markdown(f"- {point}")
+            with col_b.container(border=True):
+                st.markdown(":material/bolt: **Quick revision**")
+                for point in summary["revision"]:
+                    st.markdown(f"- {point}")
         else:
             st.caption("Click the button to create a summary and revision points.")
 
@@ -302,9 +364,9 @@ with tab_summary:
 with tab_quiz:
     st.subheader("Practice quiz")
     if not ready:
-        st.info("Process a PDF first.")
+        st.info("Process a PDF first.", icon=":material/info:")
     else:
-        if st.button("Generate quiz"):
+        if st.button("Generate quiz", type="primary", icon=":material/auto_awesome:"):
             st.session_state.quiz = get_quiz()
             st.session_state.quiz_version += 1
             st.session_state.quiz_result = None
@@ -317,18 +379,25 @@ with tab_quiz:
 
             with st.form("quiz_form"):
                 for i, q in enumerate(mcqs):
-                    st.radio(
-                        f"Q{i + 1}. {q['question']}",
-                        q["options"],
-                        index=None,
-                        key=f"quiz_{version}_{i}",
+                    with st.container(border=True):
+                        st.markdown(f":blue-badge[{q['topic']}]")
+                        st.radio(
+                            f"Q{i + 1}. {q['question']}",
+                            q["options"],
+                            index=None,
+                            horizontal=True,
+                            key=f"quiz_{version}_{i}",
+                        )
+                with st.container(border=True):
+                    st.markdown(":gray-badge[Short answer]")
+                    st.text_area(
+                        f"Q{len(mcqs) + 1}. {short_q}",
+                        key=f"quiz_{version}_short",
+                        height=80,
                     )
-                st.text_area(
-                    f"Q{len(mcqs) + 1}. {short_q}",
-                    key=f"quiz_{version}_short",
-                    height=80,
+                submitted = st.form_submit_button(
+                    "Submit answers", type="primary", icon=":material/send:"
                 )
-                submitted = st.form_submit_button("Submit answers", type="primary")
 
             if submitted:
                 results = []
@@ -336,27 +405,34 @@ with tab_quiz:
                     chosen = st.session_state.get(f"quiz_{version}_{i}")
                     results.append({"q": q, "chosen": chosen, "correct": chosen == q["answer"]})
                 st.session_state.quiz_result = results
+                if all(r["correct"] for r in results):
+                    st.balloons()
+                st.toast("Answers submitted", icon=":material/task_alt:")
 
             results = st.session_state.quiz_result
             if results:
                 score = sum(r["correct"] for r in results)
                 total = len(results)
-                st.divider()
+                percent = round(100 * score / total)
+
                 st.subheader("Your score")
-                m1, m2 = st.columns([1, 3])
-                m1.metric("Score", f"{score}/{total}")
-                m2.progress(score / total)
-                m2.caption(f"{round(100 * score / total)}% correct")
+                with st.container(border=True):
+                    m1, m2 = st.columns([1, 3], vertical_alignment="center")
+                    m1.metric("Score", f"{score}/{total}")
+                    m2.progress(score / total, text=f"{percent}% correct")
 
                 for i, r in enumerate(results):
                     q = r["q"]
-                    label = f"Q{i + 1}. {q['topic']}"
+                    label = f"Q{i + 1} ({q['topic']})"
                     if r["chosen"] is None:
-                        st.warning(f"{label}: not answered. Correct answer: {q['answer']}")
+                        st.warning(f"{label}: not answered. Correct answer: {q['answer']}", icon=":material/help:")
                     elif r["correct"]:
-                        st.success(f"{label}: correct ({q['answer']})")
+                        st.success(f"{label}: correct, {q['answer']}", icon=":material/check_circle:")
                     else:
-                        st.error(f"{label}: you chose {r['chosen']}. Correct answer: {q['answer']}")
+                        st.error(
+                            f"{label}: you chose {r['chosen']}. Correct answer: {q['answer']}",
+                            icon=":material/cancel:",
+                        )
                     st.caption(q["explanation"])
 
                 with st.expander("Model answer for the short question"):
@@ -371,14 +447,31 @@ with tab_progress:
     weak = DUMMY_PROGRESS[DUMMY_PROGRESS["Quiz accuracy"] < WEAK_LIMIT]
 
     k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Topics covered", len(DUMMY_PROGRESS))
-    k2.metric("Quizzes taken", len(DUMMY_SCORES))
-    k3.metric("Average score", f"{avg}%")
-    k4.metric("Weak topics", len(weak))
+    k1.metric("Topics covered", len(DUMMY_PROGRESS), border=True)
+    k2.metric("Quizzes taken", len(DUMMY_SCORES), border=True)
+    k3.metric("Average score", f"{avg}%", delta="+5% since Quiz 4", border=True)
+    k4.metric("Weak topics", len(weak), border=True)
 
     col_a, col_b = st.columns(2, gap="large")
-    with col_a:
-        st.markdown("**Topics covered**")
+    with col_a.container(border=True):
+        st.markdown(":material/bar_chart: **Accuracy by topic**")
+        st.bar_chart(DUMMY_PROGRESS.set_index("Topic")["Quiz accuracy"], horizontal=True)
+    with col_b.container(border=True):
+        st.markdown(":material/show_chart: **Quiz scores over time**")
+        st.line_chart(DUMMY_SCORES)
+
+    st.markdown(":material/warning: **Weak areas to practise**")
+    if weak.empty:
+        st.success("No weak topics. Keep it up!")
+    else:
+        cols = st.columns(len(weak))
+        for col, (_, row) in zip(cols, weak.iterrows()):
+            with col.container(border=True):
+                st.markdown(f"**{row['Topic']}**")
+                st.progress(int(row["Quiz accuracy"]) / 100, text=f"{row['Quiz accuracy']}% accuracy")
+                st.caption(f"Pages {row['Pages']}. Take another quiz on this topic.")
+
+    with st.expander("All topics covered", expanded=False):
         st.dataframe(
             DUMMY_PROGRESS,
             hide_index=True,
@@ -389,12 +482,3 @@ with tab_progress:
                 )
             },
         )
-    with col_b:
-        st.markdown("**Quiz scores over time**")
-        st.line_chart(DUMMY_SCORES)
-
-    st.markdown("**Weak areas to practise**")
-    if weak.empty:
-        st.success("No weak topics. Keep it up!")
-    for _, row in weak.iterrows():
-        st.warning(f"{row['Topic']}: {row['Quiz accuracy']}% accuracy (pages {row['Pages']}). Practise this topic again.")
