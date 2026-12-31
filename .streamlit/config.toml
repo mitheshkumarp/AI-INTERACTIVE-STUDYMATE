@@ -1,19 +1,23 @@
+# Theme: Lava (black and red)
 [theme]
-base = "light"
-primaryColor = "#2F5BEA"
-backgroundColor = "#F4F6FB"
-secondaryBackgroundColor = "#FFFFFF"
-textColor = "#1D2B4A"
+base = "dark"
+primaryColor = "#FF2E2E"
+backgroundColor = "#0A0507"
+secondaryBackgroundColor = "#1A0B0E"
+textColor = "#F6EAE6"
 font = "sans serif"
 baseRadius = "large"
-borderColor = "#D9DFEC"
+borderColor = "#4A1418"
 showWidgetBorder = true
 headingFontWeights = [800, 700, 700, 600, 600, 600]
-chartCategoricalColors = ["#2F5BEA", "#F5B700", "#E4572E", "#2BB673", "#8E6CEF"]
+chartCategoricalColors = ["#FF3B30", "#FF9500", "#FFD60A", "#C1121F", "#FF6B35"]
 
 [theme.sidebar]
-backgroundColor = "#16223F"
-secondaryBackgroundColor = "#22305A"
-textColor = "#EEF2FF"
-primaryColor = "#FFD84D"
-borderColor = "#34457A"
+backgroundColor = "#050203"
+secondaryBackgroundColor = "#190A0D"
+textColor = "#F6EAE6"
+primaryColor = "#FF4D2E"
+borderColor = "#3A1014"
+
+[client]
+toolbarMode = "minimal"

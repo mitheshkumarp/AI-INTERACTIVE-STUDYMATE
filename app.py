@@ -1,18 +1,19 @@
-import time
-
-import pandas as pd
-import pymupdf
 import streamlit as st
 
+import progress
+from ingest import extract_pages, chunk_pages, store_chunks, get_collection
+from learning import generate_summary, generate_quiz
+import lava
+from llm import answer_question, NOT_AVAILABLE
 from puzzles import pick_puzzles
-
-# Set to True later to connect the real backend (ingest, retrieval, llm).
-# While it is False, every tab uses placeholder data.
-USE_REAL_BACKEND = False
-
-NOT_AVAILABLE = "This information is not available in the uploaded material."
+from retrieval import search, relevant_hits
 
 st.set_page_config(page_title="AI StudyMate", page_icon="📚", layout="wide")
+
+LAVA_BACKGROUND = True  # animated lava river behind the page (a little CSS). Set False for pure Streamlit.
+TIGHT_TOP = True  # True removes the empty gap at the top of the page. Set False for pure Streamlit.
+
+progress.init_db()  # creates the SQLite tables the first time
 
 # ---------- Session state ----------
 defaults = {
@@ -28,151 +29,44 @@ for key, value in defaults.items():
         st.session_state[key] = value
 
 
-# ---------- Placeholder data ----------
-DUMMY_QUIZ = [
-    {
-        "question": "Which FSMO role gives each domain controller a block of Relative IDs?",
-        "options": ["Schema Master", "RID Master", "PDC Emulator", "Infrastructure Master"],
-        "answer": "RID Master",
-        "topic": "FSMO roles",
-        "explanation": "The RID Master hands out blocks of Relative IDs, so every object gets a unique SID.",
-    },
-    {
-        "question": "In Group Policy processing (LSDOU), which level is applied last?",
-        "options": ["Local", "Site", "Domain", "OU"],
-        "answer": "OU",
-        "topic": "Group Policy",
-        "explanation": "Later levels override earlier ones, so the OU level is applied last.",
-    },
-    {
-        "question": "Which email protocol keeps messages on the server and syncs read status across devices?",
-        "options": ["POP3", "IMAP", "SMTP", "RADIUS"],
-        "answer": "IMAP",
-        "topic": "Email protocols",
-        "explanation": "IMAP leaves emails on the server, so the read status syncs between devices.",
-    },
-    {
-        "question": "Which DNS record maps a name to an IP address?",
-        "options": ["A record", "MX record", "CNAME record", "Alias"],
-        "answer": "A record",
-        "topic": "DNS",
-        "explanation": "An A record maps a name to an IP address. MX points to mail servers.",
-    },
-]
-DUMMY_SHORT_QUESTION = "In one line: what does NPS do when it acts as a RADIUS server?"
-DUMMY_SHORT_ANSWER = "It authenticates and authorizes users who connect through WiFi, VPN or 802.1X devices."
-
-DUMMY_PROGRESS = pd.DataFrame(
-    {
-        "Topic": ["Group Policy", "FSMO roles", "DNS", "Email protocols", "DevOps and CI/CD"],
-        "Pages": ["2-4", "8", "8", "4, 9", "5, 7"],
-        "Questions asked": [6, 4, 3, 5, 2],
-        "Quiz accuracy": [85, 40, 55, 90, 70],
-    }
-)
-DUMMY_SCORES = pd.DataFrame(
-    {"Score (%)": [50, 60, 55, 70, 75]},
-    index=["Quiz 1", "Quiz 2", "Quiz 3", "Quiz 4", "Quiz 5"],
-)
-WEAK_LIMIT = 60
+@st.cache_resource(show_spinner="Loading the search model (first start only)...")
+def warm_up():
+    # Load the embedding model and open ChromaDB once per server session
+    return get_collection()
 
 
-# ---------- Backend functions (placeholders now, real calls later) ----------
+# ---------- Backend helpers ----------
 def process_document(uploaded):
-    # Reads the PDF and returns basic info about it
-    data = uploaded.getvalue()
-    if USE_REAL_BACKEND:
-        from ingest import extract_pages, chunk_pages, store_chunks
-
-        pages = extract_pages(data, uploaded.name)
-        chunks = chunk_pages(pages)
-        store_chunks(chunks)
-        return {"name": uploaded.name, "pages": len(pages), "chunks": len(chunks)}
-
-    time.sleep(1)  # pretend to work
-    pdf = pymupdf.open(stream=data, filetype="pdf")
-    page_count = pdf.page_count
-    pdf.close()
-    return {"name": uploaded.name, "pages": page_count, "chunks": None}
+    # Extract, chunk and index the PDF. Returns info about it.
+    warm_up()
+    pages = extract_pages(uploaded.getvalue(), uploaded.name)
+    chunks = chunk_pages(pages)
+    store_chunks(chunks)
+    return {"name": uploaded.name, "pages": pages, "chunks": len(chunks)}
 
 
 def get_answer(question):
-    # Returns one assistant message with its sources
+    # Search the PDF, ask Gemini, and return one assistant message with its sources
     file_name = st.session_state.doc["name"]
-
-    if USE_REAL_BACKEND:
-        from retrieval import search, relevant_hits
-        from llm import answer_question
-
-        hits = search(question)
-        good = relevant_hits(hits)
-        if not good:
-            return {"role": "assistant", "kind": "notice", "content": NOT_AVAILABLE, "sources": []}
-        answer, used_pages = answer_question(question, good)
-        if answer == NOT_AVAILABLE:
-            return {"role": "assistant", "kind": "notice", "content": NOT_AVAILABLE, "sources": []}
-        shown = [h for h in good if h["page"] in used_pages] or good
-        sources, seen = [], set()
-        for h in shown:
-            if (h["file"], h["page"]) not in seen:
-                seen.add((h["file"], h["page"]))
-                sources.append({"file": h["file"], "page": h["page"], "excerpt": h["text"][:220]})
-        return {"role": "assistant", "kind": "answer", "content": answer, "sources": sources}
-
-    time.sleep(0.8)  # pretend to think
-    off_topic = ("weather", "cricket", "movie", "football", "capital of")
-    if any(word in question.lower() for word in off_topic):
+    hits = search(question, file_name=file_name)
+    good = relevant_hits(hits)
+    if not good:
         return {"role": "assistant", "kind": "notice", "content": NOT_AVAILABLE, "sources": []}
-    return {
-        "role": "assistant",
-        "kind": "answer",
-        "content": (
-            f"This is a placeholder answer to: {question}\n\n"
-            "When the backend is connected, the answer will be written only from your uploaded PDF."
-        ),
-        "sources": [{
-            "file": file_name,
-            "page": 3,
-            "excerpt": "Placeholder excerpt: the sentence from the PDF that supports the answer will appear here.",
-        }],
-    }
 
+    answer, used_pages = answer_question(question, good)
+    if answer == NOT_AVAILABLE:
+        return {"role": "assistant", "kind": "notice", "content": NOT_AVAILABLE, "sources": []}
 
-def get_summary():
-    time.sleep(1)
-    return {
-        "topics": ["Active Directory", "Group Policy", "FSMO roles", "CI/CD", "FSRM"],
-        "key_points": [
-            "Active Directory stores users, groups and computers as objects in a hierarchy.",
-            "Group Policy applies settings in the order Local, Site, Domain, OU.",
-            "Five FSMO roles are spread across domain controllers.",
-            "CI/CD checks every pipeline step before the next one runs.",
-        ],
-        "revision": [
-            "Hard quota blocks users, soft quota only warns.",
-            "IMAP keeps mail on the server, POP3 downloads it.",
-            "An A record maps a name to an IP address.",
-        ],
-    }
-
-
-def get_quiz():
-    return DUMMY_QUIZ, DUMMY_SHORT_QUESTION, DUMMY_SHORT_ANSWER
+    shown = [h for h in good if h["page"] in used_pages] or good
+    sources, seen = [], set()
+    for h in shown:
+        if (h["file"], h["page"]) not in seen:
+            seen.add((h["file"], h["page"]))
+            sources.append({"file": h["file"], "page": h["page"], "excerpt": h["text"][:160]})
+    return {"role": "assistant", "kind": "answer", "content": answer, "sources": sources}
 
 
 # ---------- Sidebar: upload and process ----------
-STARTERS = [
-    "What is FSMO?",
-    "Explain the LSDOU order",
-    "POP3 versus IMAP",
-    "What is the weather today?",
-]
-
-
-def pick_starter(text):
-    st.session_state.pending = text
-
-
 with st.sidebar:
     st.header(":material/folder_open: Your notes")
     uploaded_file = st.file_uploader("Upload a PDF", type="pdf")
@@ -185,9 +79,15 @@ with st.sidebar:
         width="stretch",
     )
     if process_clicked and uploaded_file is not None:
-        with st.spinner("Processing the PDF..."):
-            st.session_state.doc = process_document(uploaded_file)
-        st.session_state.messages = []
+        try:
+            with st.spinner("Processing the PDF..."):
+                st.session_state.doc = process_document(uploaded_file)
+            st.session_state.messages = []
+            st.session_state.summary = None
+            st.session_state.quiz = None
+            st.session_state.quiz_result = None
+        except Exception as e:
+            st.error(f"Could not process the PDF: {e}")
 
     # Status indicator
     doc = st.session_state.doc
@@ -198,8 +98,10 @@ with st.sidebar:
         st.badge("Ready", icon=":material/check_circle:", color="green")
         st.caption(doc["name"])
         c1, c2 = st.columns(2)
-        c1.metric("Pages", doc["pages"], border=True)
-        c2.metric("Chunks", doc["chunks"] if doc["chunks"] is not None else "-", border=True)
+        c1.metric("Pages", len(doc["pages"]), border=True)
+        c2.metric("Chunks", doc["chunks"], border=True)
+        if doc["chunks"] == 0:
+            st.warning("No readable text found. Scanned PDFs are not supported yet.")
     else:
         st.badge("Not processed yet", icon=":material/hourglass_top:", color="orange")
         st.caption(uploaded_file.name)
@@ -209,20 +111,21 @@ with st.sidebar:
         st.session_state.messages = []
         st.rerun()
 
-    if not USE_REAL_BACKEND:
-        st.caption("Placeholder mode: answers and scores are sample data.")
+    if TIGHT_TOP:
+        st.markdown(
+            "<style>.block-container, div[data-testid='stMainBlockContainer']"
+            " { padding-top: 3rem; }</style>",
+            unsafe_allow_html=True,
+        )
+
+    if LAVA_BACKGROUND:
+        lava.apply()
 
 ready = st.session_state.doc is not None
 
 # ---------- Main page ----------
-st.title(":material/menu_book: AI StudyMate")
-st.markdown(
-    "Ask questions, get summaries and practise quizzes, all from your own PDF.  \n"
-    ":green-badge[:material/verified: Answers only from your PDF] "
-    ":blue-badge[:material/format_list_numbered: Page citations] "
-    ":orange-badge[:material/quiz: Quizzes] "
-    ":violet-badge[:material/monitoring: Progress tracking]"
-)
+st.subheader(":material/menu_book: :red[AI StudyMate]")
+st.caption("Answers come only from your PDF, with the page number. Study before the clock strikes midnight.")
 
 tab_chat, tab_summary, tab_quiz, tab_progress = st.tabs(
     [
@@ -247,20 +150,27 @@ def show_message(m):
 USER_AVATAR = ":material/school:"
 BOT_AVATAR = ":material/auto_stories:"
 
+CHAT_HEIGHT = 300  # height of the scrolling chat window in pixels (raise it on a big screen)
+RIGHT_HEIGHT = CHAT_HEIGHT + 80  # the right panel is as tall as the chat window plus the input bar
+
 # ----- Tab 1: Chat -----
 with tab_chat:
     left, right = st.columns([2, 1], gap="large")
 
     with left:
-        history = st.container()
-        typed = st.chat_input(
+        # Messages scroll inside this window, and the input bar sits right under it
+        try:
+            history = st.container(height=CHAT_HEIGHT, border=False, autoscroll=True)
+        except TypeError:  # older Streamlit without the autoscroll option
+            history = st.container(height=CHAT_HEIGHT, border=False)
+        prompt = st.chat_input(
             "Ask a question about your notes" if ready else "Process a PDF first",
             disabled=not ready,
         )
 
-    prompt = typed or st.session_state.pop("pending", None)
-
     with right:
+        side = st.container(height=RIGHT_HEIGHT, border=False)
+    with side:
         source_box = st.container(border=True)
         break_box = st.container(border=True)
 
@@ -270,7 +180,7 @@ with tab_chat:
     with break_box:
         st.markdown(":material/extension: **Brain break**")
         st.caption("Something to chew on while you wait.")
-        for p in pick_puzzles(seed):
+        for p in pick_puzzles(seed, 2):
             st.write(p["q"])
             with st.expander("Show answer"):
                 st.write(p["a"])
@@ -279,17 +189,10 @@ with tab_chat:
         if not ready:
             st.info("Upload a PDF in the sidebar and click Process document to start.", icon=":material/info:")
         elif not st.session_state.messages and not prompt:
-            st.markdown("**Try asking**")
-            cols = st.columns(2)
-            for i, text in enumerate(STARTERS):
-                cols[i % 2].button(
-                    text,
-                    key=f"starter_{i}",
-                    on_click=pick_starter,
-                    args=(text,),
-                    width="stretch",
-                )
-            st.caption("The last one is off-topic, to show the not-available message.")
+            st.info(
+                "Ask anything about your notes. Questions the PDF cannot answer get a not-available message.",
+                icon=":material/chat_bubble:",
+            )
 
         for m in st.session_state.messages:
             with st.chat_message(m["role"], avatar=USER_AVATAR if m["role"] == "user" else BOT_AVATAR):
@@ -336,27 +239,21 @@ with tab_summary:
     else:
         st.caption(f"Document: {st.session_state.doc['name']}")
         if st.button("Generate summary", type="primary", icon=":material/auto_awesome:"):
-            with st.spinner("Writing the summary..."):
-                st.session_state.summary = get_summary()
+            try:
+                with st.spinner("Writing the summary..."):
+                    st.session_state.summary = generate_summary(st.session_state.doc["pages"])
+            except Exception as e:
+                st.error(f"Could not create the summary: {e}")
 
-        summary = st.session_state.summary
-        if summary:
-            k1, k2, k3 = st.columns(3)
-            k1.metric("Topics", len(summary["topics"]), border=True)
-            k2.metric("Key points", len(summary["key_points"]), border=True)
-            k3.metric("Revision points", len(summary["revision"]), border=True)
-
-            st.markdown(" ".join(f":blue-badge[{t}]" for t in summary["topics"]))
-
-            col_a, col_b = st.columns(2, gap="large")
-            with col_a.container(border=True):
-                st.markdown(":material/lightbulb: **Key points**")
-                for point in summary["key_points"]:
-                    st.markdown(f"- {point}")
-            with col_b.container(border=True):
-                st.markdown(":material/bolt: **Quick revision**")
-                for point in summary["revision"]:
-                    st.markdown(f"- {point}")
+        if st.session_state.summary:
+            with st.container(border=True):
+                st.markdown(st.session_state.summary)
+            st.download_button(
+                "Download summary",
+                data=st.session_state.summary,
+                file_name="summary.md",
+                icon=":material/download:",
+            )
         else:
             st.caption("Click the button to create a summary and revision points.")
 
@@ -367,14 +264,18 @@ with tab_quiz:
         st.info("Process a PDF first.", icon=":material/info:")
     else:
         if st.button("Generate quiz", type="primary", icon=":material/auto_awesome:"):
-            st.session_state.quiz = get_quiz()
-            st.session_state.quiz_version += 1
-            st.session_state.quiz_result = None
+            try:
+                with st.spinner("Writing the questions..."):
+                    st.session_state.quiz = generate_quiz(st.session_state.doc["pages"])
+                st.session_state.quiz_version += 1
+                st.session_state.quiz_result = None
+            except Exception as e:
+                st.error(f"Could not create the quiz: {e}")
 
         if st.session_state.quiz is None:
-            st.caption("Click the button to create sample questions.")
+            st.caption("Click the button to create questions from your PDF.")
         else:
-            mcqs, short_q, short_a = st.session_state.quiz
+            mcqs = st.session_state.quiz
             version = st.session_state.quiz_version
 
             with st.form("quiz_form"):
@@ -385,16 +286,8 @@ with tab_quiz:
                             f"Q{i + 1}. {q['question']}",
                             q["options"],
                             index=None,
-                            horizontal=True,
                             key=f"quiz_{version}_{i}",
                         )
-                with st.container(border=True):
-                    st.markdown(":gray-badge[Short answer]")
-                    st.text_area(
-                        f"Q{len(mcqs) + 1}. {short_q}",
-                        key=f"quiz_{version}_short",
-                        height=80,
-                    )
                 submitted = st.form_submit_button(
                     "Submit answers", type="primary", icon=":material/send:"
                 )
@@ -403,11 +296,22 @@ with tab_quiz:
                 results = []
                 for i, q in enumerate(mcqs):
                     chosen = st.session_state.get(f"quiz_{version}_{i}")
-                    results.append({"q": q, "chosen": chosen, "correct": chosen == q["answer"]})
+                    results.append({
+                        "q": q,
+                        "chosen": chosen,
+                        "correct": chosen == q["answer"],
+                    })
                 st.session_state.quiz_result = results
+
+                # Save the result in SQLite for the Progress tab
+                progress.save_attempt(
+                    st.session_state.doc["name"],
+                    [{"topic": r["q"]["topic"], "question": r["q"]["question"], "correct": r["correct"]}
+                     for r in results],
+                )
                 if all(r["correct"] for r in results):
                     st.balloons()
-                st.toast("Answers submitted", icon=":material/task_alt:")
+                st.toast("Score saved to your progress", icon=":material/task_alt:")
 
             results = st.session_state.quiz_result
             if results:
@@ -433,52 +337,60 @@ with tab_quiz:
                             f"{label}: you chose {r['chosen']}. Correct answer: {q['answer']}",
                             icon=":material/cancel:",
                         )
-                    st.caption(q["explanation"])
-
-                with st.expander("Model answer for the short question"):
-                    st.write(short_a)
+                    if q["explanation"]:
+                        st.caption(q["explanation"])
 
 # ----- Tab 4: Progress -----
 with tab_progress:
     st.subheader("Progress dashboard")
-    st.caption("Sample data for now. Real scores will be saved in SQLite later.")
 
-    avg = round(DUMMY_SCORES["Score (%)"].mean())
-    weak = DUMMY_PROGRESS[DUMMY_PROGRESS["Quiz accuracy"] < WEAK_LIMIT]
+    scores = progress.get_scores()
+    topics = progress.get_topics()
 
-    k1, k2, k3, k4 = st.columns(4)
-    k1.metric("Topics covered", len(DUMMY_PROGRESS), border=True)
-    k2.metric("Quizzes taken", len(DUMMY_SCORES), border=True)
-    k3.metric("Average score", f"{avg}%", delta="+5% since Quiz 4", border=True)
-    k4.metric("Weak topics", len(weak), border=True)
-
-    col_a, col_b = st.columns(2, gap="large")
-    with col_a.container(border=True):
-        st.markdown(":material/bar_chart: **Accuracy by topic**")
-        st.bar_chart(DUMMY_PROGRESS.set_index("Topic")["Quiz accuracy"], horizontal=True)
-    with col_b.container(border=True):
-        st.markdown(":material/show_chart: **Quiz scores over time**")
-        st.line_chart(DUMMY_SCORES)
-
-    st.markdown(":material/warning: **Weak areas to practise**")
-    if weak.empty:
-        st.success("No weak topics. Keep it up!")
+    if scores.empty:
+        st.info("No quizzes taken yet. Take a quiz and your scores and weak topics will appear here.", icon=":material/info:")
     else:
-        cols = st.columns(len(weak))
-        for col, (_, row) in zip(cols, weak.iterrows()):
-            with col.container(border=True):
-                st.markdown(f"**{row['Topic']}**")
-                st.progress(int(row["Quiz accuracy"]) / 100, text=f"{row['Quiz accuracy']}% accuracy")
-                st.caption(f"Pages {row['Pages']}. Take another quiz on this topic.")
+        weak = topics[topics["Accuracy"] < progress.WEAK_LIMIT]
+        avg = round(scores["Score (%)"].mean())
+        latest = int(scores["Score (%)"].iloc[-1])
 
-    with st.expander("All topics covered", expanded=False):
-        st.dataframe(
-            DUMMY_PROGRESS,
-            hide_index=True,
-            width="stretch",
-            column_config={
-                "Quiz accuracy": st.column_config.ProgressColumn(
-                    "Quiz accuracy", min_value=0, max_value=100, format="%d%%"
-                )
-            },
-        )
+        k1, k2, k3, k4 = st.columns(4)
+        k1.metric("Topics covered", len(topics), border=True)
+        k2.metric("Quizzes taken", len(scores), border=True)
+        k3.metric("Average score", f"{avg}%", delta=f"{latest - avg:+d}% latest vs average", border=True)
+        k4.metric("Weak topics", len(weak), border=True)
+
+        col_a, col_b = st.columns(2, gap="large")
+        with col_a.container(border=True):
+            st.markdown(":material/bar_chart: **Accuracy by topic**")
+            st.bar_chart(topics.set_index("Topic")["Accuracy"], horizontal=True)
+        with col_b.container(border=True):
+            st.markdown(":material/show_chart: **Quiz scores over time**")
+            st.line_chart(scores.set_index("Quiz"))
+
+        st.markdown(":material/warning: **Weak areas to practise**")
+        if weak.empty:
+            st.success("No weak topics. Keep it up!")
+        else:
+            cols = st.columns(min(len(weak), 4))
+            for col, (_, row) in zip(cols, weak.head(4).iterrows()):
+                with col.container(border=True):
+                    st.markdown(f"**{row['Topic']}**")
+                    st.progress(int(row["Accuracy"]) / 100, text=f"{row['Accuracy']}% accuracy")
+                    st.caption(f"{row['Correct']} of {row['Questions']} questions correct.")
+
+        with st.expander("All topics"):
+            st.dataframe(
+                topics,
+                hide_index=True,
+                width="stretch",
+                column_config={
+                    "Accuracy": st.column_config.ProgressColumn(
+                        "Accuracy", min_value=0, max_value=100, format="%d%%"
+                    )
+                },
+            )
+
+        if st.button("Reset progress", icon=":material/restart_alt:"):
+            progress.reset_progress()
+            st.rerun()

@@ -75,10 +75,13 @@ def get_collection():
 
 
 def store_chunks(chunks):
-    # Save chunks into ChromaDB with their file name and page number
+    # Save chunks into ChromaDB with their file name and page number.
+    # Old chunks of the same file are removed first, so nothing stale is left behind.
     if not chunks:
         return 0
-    get_collection().upsert(
+    collection = get_collection()
+    collection.delete(where={"file": chunks[0]["file"]})
+    collection.upsert(
         ids=[c["chunk_id"] for c in chunks],
         documents=[c["text"] for c in chunks],
         metadatas=[{"file": c["file"], "page": c["page"]} for c in chunks],

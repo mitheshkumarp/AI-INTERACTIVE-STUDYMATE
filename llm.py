@@ -4,11 +4,12 @@ import time
 
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 load_dotenv()
 
 MODELS = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
-NOT_AVAILABLE = "This information is not available in the uploaded material."
+NOT_AVAILABLE = "Sorry, this is not in the uploaded notes."
 
 _client = None
 
@@ -24,15 +25,19 @@ def get_client():
     return _client
 
 
-def generate_with_retry(prompt):
-    # Try each model up to 2 times when Google says it is busy
+def generate_with_retry(prompt, json_mode=False):
+    # Call Gemini. If Google says it is busy, wait and try again, then try the backup model.
+    config = None
+    if json_mode:
+        config = types.GenerateContentConfig(response_mime_type="application/json")
+
     last_error = None
     for model in MODELS:
         for attempt in range(2):
             started = time.perf_counter()
             try:
                 result = get_client().models.generate_content(
-                    model=model, contents=prompt
+                    model=model, contents=prompt, config=config
                 )
                 took = time.perf_counter() - started
                 print(f"[llm] {model} attempt {attempt + 1} took {took:.1f}s")
