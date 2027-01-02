@@ -226,3 +226,4 @@ chroma_db/
 *.sqlite
 *.db
 uploads/
+.vscode/
