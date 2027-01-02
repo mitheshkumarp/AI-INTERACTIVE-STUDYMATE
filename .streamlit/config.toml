@@ -1,23 +1,42 @@
-# Theme: Lava (black and red)
+# Focus theme: calm colours for long study sessions.
+# It has a light version (daytime) and a dark version (evening).
+# Streamlit follows your computer's setting. You can switch at the top right menu, Settings.
+
 [theme]
-base = "dark"
-primaryColor = "#FF2E2E"
-backgroundColor = "#0A0507"
-secondaryBackgroundColor = "#1A0B0E"
-textColor = "#F6EAE6"
 font = "sans serif"
 baseRadius = "large"
-borderColor = "#4A1418"
 showWidgetBorder = true
-headingFontWeights = [800, 700, 700, 600, 600, 600]
-chartCategoricalColors = ["#FF3B30", "#FF9500", "#FFD60A", "#C1121F", "#FF6B35"]
+headingFontWeights = [700, 650, 650, 600, 600, 600]
 
-[theme.sidebar]
-backgroundColor = "#050203"
-secondaryBackgroundColor = "#190A0D"
-textColor = "#F6EAE6"
-primaryColor = "#FF4D2E"
-borderColor = "#3A1014"
+[theme.light]
+primaryColor = "#2A8C82"
+backgroundColor = "#F3F1EA"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#23292F"
+borderColor = "#D9D6CC"
+chartCategoricalColors = ["#2A8C82", "#D98E2B", "#5B7FD1", "#B7659F", "#6FA04A"]
+
+[theme.light.sidebar]
+backgroundColor = "#E9E6DD"
+secondaryBackgroundColor = "#F3F1EA"
+textColor = "#23292F"
+primaryColor = "#2A8C82"
+borderColor = "#D3CFC3"
+
+[theme.dark]
+primaryColor = "#4FB3A5"
+backgroundColor = "#1B1F24"
+secondaryBackgroundColor = "#242A31"
+textColor = "#E6E1D8"
+borderColor = "#38414A"
+chartCategoricalColors = ["#4FB3A5", "#E0A458", "#7C9EE0", "#C98BB9", "#9BC27A"]
+
+[theme.dark.sidebar]
+backgroundColor = "#15181C"
+secondaryBackgroundColor = "#1F252B"
+textColor = "#E6E1D8"
+primaryColor = "#4FB3A5"
+borderColor = "#2D353D"
 
 [client]
-toolbarMode = "minimal"
+toolbarMode = "viewer"

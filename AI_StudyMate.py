@@ -1,3 +1,5 @@
+import time
+
 import streamlit as st
 
 import progress
@@ -10,8 +12,9 @@ from retrieval import search, relevant_hits
 
 st.set_page_config(page_title="AI StudyMate", page_icon="📚", layout="wide")
 
-LAVA_BACKGROUND = True  # animated lava river behind the page (a little CSS). Set False for pure Streamlit.
 TIGHT_TOP = True  # True removes the empty gap at the top of the page. Set False for pure Streamlit.
+
+BREAK_OPTIONS = {"Off": 0, "Every 25 minutes": 25 * 60, "Every 45 minutes": 45 * 60}
 
 progress.init_db()  # creates the SQLite tables the first time
 
@@ -66,6 +69,27 @@ def get_answer(question):
     return {"role": "assistant", "kind": "answer", "content": answer, "sources": sources}
 
 
+def start_break_reminder(seconds):
+    # Shows a gentle pop-up every few minutes. The timer starts when you pick it or open the page.
+    if not seconds:
+        return
+    key = f"last_break_{seconds}"
+
+    def tick():
+        now = time.time()
+        last = st.session_state.get(key)
+        if last is None:
+            st.session_state[key] = now
+        elif now - last >= seconds - 5:
+            st.session_state[key] = now
+            st.toast(
+                "Time for a short break. Stand up, drink some water and rest your eyes.",
+                icon=":material/self_improvement:",
+            )
+
+    st.fragment(run_every=seconds)(tick)()
+
+
 # ---------- Sidebar: upload and process ----------
 with st.sidebar:
     st.header(":material/folder_open: Your notes")
@@ -106,11 +130,6 @@ with st.sidebar:
         st.badge("Not processed yet", icon=":material/hourglass_top:", color="orange")
         st.caption(uploaded_file.name)
 
-    st.divider()
-    if st.button("Clear chat", icon=":material/delete:", width="stretch"):
-        st.session_state.messages = []
-        st.rerun()
-
     if TIGHT_TOP:
         st.markdown(
             "<style>.block-container, div[data-testid='stMainBlockContainer']"
@@ -118,14 +137,39 @@ with st.sidebar:
             unsafe_allow_html=True,
         )
 
-    if LAVA_BACKGROUND:
+    st.divider()
+    st.markdown("**Study settings**")
+    focus_mode = st.toggle(
+        "Focus mode",
+        value=False,
+        help="Hides the puzzle box so nothing distracts you while you read.",
+    )
+    reminder = st.selectbox(
+        "Break reminder",
+        list(BREAK_OPTIONS),
+        index=1,
+        help="A gentle pop-up to rest your eyes.",
+    )
+    lava_on = st.toggle(
+        "Lava background",
+        value=False,
+        help="Decorative. It looks best with the dark theme. Keep it off for long study sessions.",
+    )
+    st.caption("Light or dark: top right menu, then Settings.")
+
+    if st.button("Clear chat", icon=":material/delete:", width="stretch"):
+        st.session_state.messages = []
+        st.rerun()
+
+    start_break_reminder(BREAK_OPTIONS[reminder])
+    if lava_on:
         lava.apply()
 
 ready = st.session_state.doc is not None
 
 # ---------- Main page ----------
-st.subheader(":material/menu_book: :red[AI StudyMate]")
-st.caption("Answers come only from your PDF, with the page number. Study before the clock strikes midnight.")
+st.subheader(":material/menu_book: :primary[AI StudyMate]")
+st.caption("Answers come only from your PDF, with the page number shown.")
 
 tab_chat, tab_summary, tab_quiz, tab_progress = st.tabs(
     [
@@ -172,18 +216,19 @@ with tab_chat:
         side = st.container(height=RIGHT_HEIGHT, border=False)
     with side:
         source_box = st.container(border=True)
-        break_box = st.container(border=True)
+        break_box = None if focus_mode else st.container(border=True)
 
     asked = sum(1 for m in st.session_state.messages if m["role"] == "user")
     seed = asked + (1 if prompt else 0)
 
-    with break_box:
-        st.markdown(":material/extension: **Brain break**")
-        st.caption("Something to chew on while you wait.")
-        for p in pick_puzzles(seed, 2):
-            st.write(p["q"])
-            with st.expander("Show answer"):
-                st.write(p["a"])
+    if break_box is not None:
+        with break_box:
+            st.markdown(":material/extension: **Brain break**")
+            st.caption("Something to chew on while you wait.")
+            for p in pick_puzzles(seed, 2):
+                st.write(p["q"])
+                with st.expander("Show answer"):
+                    st.write(p["a"])
 
     with history:
         if not ready:
