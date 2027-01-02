@@ -1,10 +1,11 @@
+import random
 import time
 
 import streamlit as st
 
 import progress
 from ingest import extract_pages, chunk_pages, store_chunks, get_collection
-from learning import generate_summary, generate_quiz
+from learning import generate_summary, generate_topic_summaries, generate_quiz, generate_flashcards
 import lava
 from llm import answer_question, NOT_AVAILABLE
 from puzzles import pick_puzzles
@@ -23,9 +24,14 @@ defaults = {
     "messages": [],
     "doc": None,
     "summary": None,
+    "topic_summaries": None,
     "quiz": None,
     "quiz_version": 0,
     "quiz_result": None,
+    "cards": None,
+    "card_index": 0,
+    "card_flipped": False,
+    "card_status": {},
 }
 for key, value in defaults.items():
     if key not in st.session_state:
@@ -90,6 +96,41 @@ def start_break_reminder(seconds):
     st.fragment(run_every=seconds)(tick)()
 
 
+# ---------- Flashcard helpers ----------
+def start_deck(cards):
+    # Start (or restart) studying a list of cards
+    st.session_state.cards = cards
+    st.session_state.card_index = 0
+    st.session_state.card_flipped = False
+    st.session_state.card_status = {}
+
+
+def flip_card():
+    st.session_state.card_flipped = not st.session_state.card_flipped
+
+
+def move_card(step):
+    last = len(st.session_state.cards) - 1
+    st.session_state.card_index = max(0, min(last, st.session_state.card_index + step))
+    st.session_state.card_flipped = False
+
+
+def mark_card(known):
+    st.session_state.card_status[st.session_state.card_index] = known
+    move_card(1)
+
+
+def shuffle_deck():
+    cards = list(st.session_state.cards)
+    random.shuffle(cards)
+    start_deck(cards)
+
+
+def review_missed():
+    status = st.session_state.card_status
+    start_deck([c for i, c in enumerate(st.session_state.cards) if not status.get(i)])
+
+
 # ---------- Sidebar: upload and process ----------
 with st.sidebar:
     st.header(":material/folder_open: Your notes")
@@ -108,8 +149,10 @@ with st.sidebar:
                 st.session_state.doc = process_document(uploaded_file)
             st.session_state.messages = []
             st.session_state.summary = None
+            st.session_state.topic_summaries = None
             st.session_state.quiz = None
             st.session_state.quiz_result = None
+            start_deck(None)
         except Exception as e:
             st.error(f"Could not process the PDF: {e}")
 
@@ -171,11 +214,12 @@ ready = st.session_state.doc is not None
 st.subheader(":material/menu_book: :primary[AI StudyMate]")
 st.caption("Answers come only from your PDF, with the page number shown.")
 
-tab_chat, tab_summary, tab_quiz, tab_progress = st.tabs(
+tab_chat, tab_summary, tab_quiz, tab_cards, tab_progress = st.tabs(
     [
         ":material/chat: Chat",
         ":material/summarize: Summary",
         ":material/quiz: Quiz",
+        ":material/style: Flashcards",
         ":material/monitoring: Progress",
     ]
 )
@@ -277,30 +321,81 @@ with tab_chat:
             st.caption("The page that supports each answer will appear here.")
 
 # ----- Tab 2: Summary -----
+def topics_as_markdown(topics):
+    # Turns the topic summaries into text for the download button
+    parts = []
+    for t in topics:
+        pages = f" (pages {t['pages']})" if t["pages"] else ""
+        lines = [f"## {t['topic']}{pages}", "", t["summary"], ""]
+        lines += [f"- {p}" for p in t["key_points"]]
+        parts.append("\n".join(lines))
+    return "\n\n".join(parts)
+
+
 with tab_summary:
     st.subheader("Summary of your notes")
     if not ready:
         st.info("Process a PDF first.", icon=":material/info:")
     else:
         st.caption(f"Document: {st.session_state.doc['name']}")
-        if st.button("Generate summary", type="primary", icon=":material/auto_awesome:"):
-            try:
-                with st.spinner("Writing the summary..."):
-                    st.session_state.summary = generate_summary(st.session_state.doc["pages"])
-            except Exception as e:
-                st.error(f"Could not create the summary: {e}")
+        mode = st.radio(
+            "Summary type",
+            ["Whole document", "By topic"],
+            horizontal=True,
+            label_visibility="collapsed",
+        )
 
-        if st.session_state.summary:
-            with st.container(border=True):
-                st.markdown(st.session_state.summary)
-            st.download_button(
-                "Download summary",
-                data=st.session_state.summary,
-                file_name="summary.md",
-                icon=":material/download:",
-            )
+        if mode == "Whole document":
+            if st.button("Generate summary", type="primary", icon=":material/auto_awesome:"):
+                try:
+                    with st.spinner("Writing the summary..."):
+                        st.session_state.summary = generate_summary(st.session_state.doc["pages"])
+                except Exception as e:
+                    st.error(f"Could not create the summary: {e}")
+
+            if st.session_state.summary:
+                with st.container(border=True):
+                    st.markdown(st.session_state.summary)
+                st.download_button(
+                    "Download summary",
+                    data=st.session_state.summary,
+                    file_name="summary.md",
+                    icon=":material/download:",
+                )
+            else:
+                st.caption("Click the button to create a summary and revision points.")
+
         else:
-            st.caption("Click the button to create a summary and revision points.")
+            if st.button("Generate topic summaries", type="primary", icon=":material/auto_awesome:"):
+                try:
+                    with st.spinner("Finding the topics and summarising each one..."):
+                        st.session_state.topic_summaries = generate_topic_summaries(
+                            st.session_state.doc["pages"]
+                        )
+                except Exception as e:
+                    st.error(f"Could not create the topic summaries: {e}")
+
+            topics = st.session_state.topic_summaries
+            if topics:
+                count_col, _ = st.columns([1, 3])
+                count_col.metric("Topics found", len(topics), border=True)
+                for t in topics:
+                    with st.container(border=True):
+                        heading = f"**{t['topic']}**"
+                        if t["pages"]:
+                            heading += f"  :gray-badge[pages {t['pages']}]"
+                        st.markdown(heading)
+                        st.write(t["summary"])
+                        for point in t["key_points"]:
+                            st.markdown(f"- {point}")
+                st.download_button(
+                    "Download topic summaries",
+                    data=topics_as_markdown(topics),
+                    file_name="topic_summaries.md",
+                    icon=":material/download:",
+                )
+            else:
+                st.caption("Click the button to split your notes into topics, each with its own summary.")
 
 # ----- Tab 3: Quiz -----
 with tab_quiz:
@@ -385,7 +480,70 @@ with tab_quiz:
                     if q["explanation"]:
                         st.caption(q["explanation"])
 
-# ----- Tab 4: Progress -----
+# ----- Tab 4: Flashcards -----
+with tab_cards:
+    st.subheader("Flashcards")
+    if not ready:
+        st.info("Process a PDF first.", icon=":material/info:")
+    else:
+        if st.button("Generate flashcards", type="primary", icon=":material/auto_awesome:"):
+            try:
+                with st.spinner("Writing the cards..."):
+                    start_deck(generate_flashcards(st.session_state.doc["pages"]))
+            except Exception as e:
+                st.error(f"Could not create the flashcards: {e}")
+
+        cards = st.session_state.cards
+        if not cards:
+            st.caption("Click the button to create revision cards from your PDF.")
+        else:
+            index = st.session_state.card_index
+            status = st.session_state.card_status
+            card = cards[index]
+            flipped = st.session_state.card_flipped
+
+            st.progress((index + 1) / len(cards), text=f"Card {index + 1} of {len(cards)}")
+
+            with st.container(border=True, height=220):
+                tags = f":blue-badge[{card['topic']}]"
+                if card["page"]:
+                    tags += f" :gray-badge[page {card['page']}]"
+                st.markdown(tags)
+                if flipped:
+                    st.caption("Answer")
+                    st.markdown(f"### {card['back']}")
+                else:
+                    st.caption("Question")
+                    st.markdown(f"### {card['front']}")
+
+            c1, c2, c3 = st.columns(3)
+            c1.button("Previous", icon=":material/arrow_back:", on_click=move_card, args=(-1,),
+                      disabled=index == 0, width="stretch")
+            c2.button("Flip card", icon=":material/flip:", on_click=flip_card,
+                      type="primary", width="stretch")
+            c3.button("Next", icon=":material/arrow_forward:", on_click=move_card, args=(1,),
+                      disabled=index == len(cards) - 1, width="stretch")
+
+            if flipped:
+                k1, k2 = st.columns(2)
+                k1.button("Got it", icon=":material/check_circle:", on_click=mark_card, args=(True,),
+                          key="card_known", width="stretch")
+                k2.button("Review again", icon=":material/replay:", on_click=mark_card, args=(False,),
+                          key="card_missed", width="stretch")
+
+            known = sum(1 for v in status.values() if v)
+            s1, s2, s3 = st.columns(3)
+            s1.metric("Got it", known, border=True)
+            s2.metric("To review", len(status) - known, border=True)
+            s3.metric("Not seen yet", len(cards) - len(status), border=True)
+
+            if len(status) == len(cards):
+                st.success(f"Deck finished: you knew {known} of {len(cards)} cards.", icon=":material/emoji_events:")
+                if known < len(cards):
+                    st.button("Review missed cards", icon=":material/replay:", on_click=review_missed)
+            st.button("Shuffle deck", icon=":material/shuffle:", on_click=shuffle_deck)
+
+# ----- Tab 5: Progress -----
 with tab_progress:
     st.subheader("Progress dashboard")
 

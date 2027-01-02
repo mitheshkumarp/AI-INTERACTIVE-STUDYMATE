@@ -5,7 +5,7 @@ import sys
 
 import progress
 from ingest import extract_pages, chunk_pages, store_chunks
-from learning import generate_summary, generate_quiz
+from learning import generate_summary, generate_quiz, generate_flashcards, generate_topic_summaries
 from llm import answer_question, NOT_AVAILABLE
 from retrieval import search, relevant_hits
 
@@ -75,6 +75,22 @@ def step_quiz():
     return f"{len(quiz)} valid questions, topics: {sorted({q['topic'] for q in quiz})}"
 
 
+def step_flashcards():
+    cards = generate_flashcards(state["pages"])
+    for c in cards:
+        assert c["front"] and c["back"]
+    state["cards"] = cards
+    with_page = sum(1 for c in cards if c["page"])
+    return f"{len(cards)} cards, {with_page} with a page number, first: {cards[0]['front'][:50]!r}"
+
+
+def step_topics():
+    topics = generate_topic_summaries(state["pages"])
+    for t in topics:
+        assert t["topic"] and t["summary"]
+    return f"{len(topics)} topics: {[t['topic'] for t in topics]}"
+
+
 def step_progress():
     progress.DB_PATH = "test_progress.db"
     progress.init_db()
@@ -92,8 +108,10 @@ check("2 question the PDF answers", step_answer)
 check("3 unrelated question", step_off_topic)
 check("4 summary", step_summary)
 check("5 quiz", step_quiz)
+check("6 flashcards", step_flashcards)
+check("7 topic-wise summaries", step_topics)
 if "quiz" in state:
-    check("6 SQLite progress", step_progress)
+    check("8 SQLite progress", step_progress)
 
 print()
 print(f"{sum(results)} of {len(results)} steps passed")

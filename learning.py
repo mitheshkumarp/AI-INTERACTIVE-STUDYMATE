@@ -26,11 +26,42 @@ def notes_text(pages, max_chars=MAX_CHARS):
     return "\n\n".join(parts)
 
 
-def generate_summary(pages):
-    # Ask Gemini for a clean summary written only from the notes
+def load_list(text):
+    # Turn the model's JSON text into a Python list. Accepts a list or {"key": [...]}.
+    text = text.strip()
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+    data = json.loads(text)
+    if isinstance(data, dict):
+        data = next((v for v in data.values() if isinstance(v, list)), [])
+    if not isinstance(data, list):
+        raise TypeError("expected a list")
+    return data
+
+
+def ask_for_list(prompt, parse, minimum):
+    # Ask Gemini for JSON, clean it with parse, and try once more if it is broken or too short
+    for _ in range(2):
+        response = generate_with_retry(prompt, json_mode=True)
+        try:
+            items = parse(response.text or "")
+        except (json.JSONDecodeError, TypeError):
+            continue
+        if len(items) >= minimum:
+            return items
+    raise ValueError("Could not create valid results. Please try again.")
+
+
+def require_notes(pages):
     notes = notes_text(pages)
     if not notes:
         raise ValueError("No readable text was found in this PDF.")
+    return notes
+
+
+# ---------- Summary ----------
+def generate_summary(pages):
+    # Ask Gemini for a clean summary written only from the notes
+    notes = require_notes(pages)
 
     prompt = f"""You are a study assistant. Summarise the notes below using ONLY the notes.
 
@@ -51,16 +82,57 @@ Notes:
     return (response.text or "").strip()
 
 
+# ---------- Topic-wise summaries ----------
+def parse_topics(text):
+    topics = []
+    for item in load_list(text):
+        try:
+            topic = str(item["topic"]).strip()
+            summary = str(item["summary"]).strip()
+        except (KeyError, TypeError):
+            continue
+        if not topic or not summary:
+            continue
+
+        points = item.get("key_points") or []
+        if not isinstance(points, list):
+            points = []
+        topics.append({
+            "topic": topic,
+            "summary": summary,
+            "key_points": [str(p).strip() for p in points if str(p).strip()][:4],
+            "pages": str(item.get("pages") or "").strip(),
+        })
+    return topics
+
+
+def generate_topic_summaries(pages):
+    # Ask Gemini to split the notes into their main topics and summarise each one
+    notes = require_notes(pages)
+
+    prompt = f"""You are a study assistant. Split the notes below into their main topics and summarise each topic, using ONLY the notes.
+
+Rules:
+- Find 4 to 8 topics, in the order they appear in the notes.
+- "topic" is a short name (2 to 5 words).
+- "summary" is 2 to 3 simple sentences.
+- "key_points" is a list of 3 short bullets with facts, definitions or numbers to remember.
+- "pages" is where the topic appears, like "4" or "4-6", taken from the [Page N] markers.
+- Do not use outside knowledge.
+
+Return ONLY a JSON list. Each item has the keys: topic, summary, key_points, pages.
+
+Notes:
+{notes}"""
+
+    return ask_for_list(prompt, parse_topics, minimum=2)
+
+
+# ---------- Quiz ----------
 def parse_quiz(text):
     # Turn the model's JSON into a clean list of questions. Bad items are dropped.
-    text = text.strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
-    data = json.loads(text)
-    if isinstance(data, dict):
-        data = data.get("questions", [])
-
     questions = []
-    for item in data:
+    for item in load_list(text):
         try:
             question = str(item["question"]).strip()
             options = [str(o).strip() for o in item["options"]]
@@ -84,9 +156,7 @@ def parse_quiz(text):
 
 def generate_quiz(pages, count=5):
     # Ask Gemini for multiple-choice questions based only on the notes
-    notes = notes_text(pages)
-    if not notes:
-        raise ValueError("No readable text was found in this PDF.")
+    notes = require_notes(pages)
 
     prompt = f"""You are a teacher. Create {count} multiple-choice questions using ONLY the notes below.
 
@@ -102,13 +172,48 @@ Return ONLY a JSON list. Each item has the keys: question, options, answer, topi
 Notes:
 {notes}"""
 
-    for _ in range(2):  # one retry if the JSON is broken
-        response = generate_with_retry(prompt, json_mode=True)
-        try:
-            questions = parse_quiz(response.text or "")
-        except (json.JSONDecodeError, TypeError):
-            continue
-        if len(questions) >= 3:
-            return questions
+    return ask_for_list(prompt, parse_quiz, minimum=3)
 
-    raise ValueError("Could not create a valid quiz. Please try again.")
+
+# ---------- Flashcards ----------
+def parse_flashcards(text):
+    cards, seen = [], set()
+    for item in load_list(text):
+        try:
+            front = str(item["front"]).strip()
+            back = str(item["back"]).strip()
+        except (KeyError, TypeError):
+            continue
+        if not front or not back or front.lower() in seen:
+            continue
+        seen.add(front.lower())
+
+        page = item.get("page")
+        cards.append({
+            "front": front,
+            "back": back,
+            "topic": str(item.get("topic") or "General").strip(),
+            "page": page if isinstance(page, int) else None,
+        })
+    return cards
+
+
+def generate_flashcards(pages, count=8):
+    # Ask Gemini for revision cards: a question or term on the front, a short answer on the back
+    notes = require_notes(pages)
+
+    prompt = f"""You are a study assistant. Create {count} revision flashcards using ONLY the notes below.
+
+Rules:
+- "front" is a short question or a term to recall.
+- "back" is a short answer, at most 2 sentences.
+- "topic" is a short topic name (2 to 4 words) taken from the notes.
+- "page" is the page number (a whole number) from the [Page N] markers where the answer is.
+- Cover different parts of the notes. Do not use outside knowledge.
+
+Return ONLY a JSON list. Each item has the keys: front, back, topic, page.
+
+Notes:
+{notes}"""
+
+    return ask_for_list(prompt, parse_flashcards, minimum=3)

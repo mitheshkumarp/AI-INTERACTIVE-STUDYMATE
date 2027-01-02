@@ -7,13 +7,14 @@ Answers come only from the uploaded notes. If the PDF does not contain the answe
 ## Features
 
 - **Chat Q&A:** answers written only from your PDF, with the file name and page number, and a Source box showing the supporting text
-- **Summary:** a short overview, key points with page numbers, and quick revision points
+- **Summary:** a whole-document summary (overview, key points with page numbers, quick revision), or a topic-wise summary with a card for each topic
 - **Quiz:** multiple-choice questions created from your PDF, with scoring and an explanation for every answer
+- **Flashcards:** revision cards with a question on the front and the answer on the back. Flip, go through the deck, mark "Got it" or "Review again", and re-study the missed cards
 - **Progress dashboard:** quiz scores over time, accuracy by topic and weak topics, saved locally in SQLite
 - **Study settings:** Focus mode, break reminders (every 25 or 45 minutes) and an optional lava background
 - **Light and dark themes** designed for long study sessions (top right menu, then Settings)
 
-**Planned:** flashcards, short-answer questions and topic-wise summaries.
+**Planned:** short-answer questions and a simple-explanation mode.
 
 ## How it works
 
@@ -26,7 +27,7 @@ Interface -> PDF extraction -> Chunking -> Embeddings -> Vector storage
 2. Each chunk is turned into an embedding and saved in ChromaDB with its file name and page.
 3. A question is matched to the closest chunks. If none is close enough, the app says the answer is not in the notes.
 4. Gemini writes the answer using only those chunks, and the app shows the pages it used.
-5. The summary and quiz are generated from the text of the PDF, and quiz results are saved in SQLite.
+5. The summaries, quiz and flashcards are generated from the text of the PDF, and quiz results are saved in SQLite.
 
 ## Tech stack
 
@@ -40,7 +41,7 @@ Python 3.12, Streamlit, PyMuPDF, sentence-transformers (MiniLM), ChromaDB, Gemin
 | `ingest.py` | PDF extraction, chunking, embeddings and ChromaDB storage |
 | `retrieval.py` | Searching the vector store |
 | `llm.py` | Gemini calls and the grounded Q&A prompt |
-| `learning.py` | Summary and quiz generation |
+| `learning.py` | Summaries, quiz and flashcard generation |
 | `progress.py` | SQLite scores and weak topics |
 | `puzzles.py` | Puzzles for the "Brain break" box |
 | `lava.py`, `assets/` | Optional lava background |
@@ -75,7 +76,7 @@ Python 3.12, Streamlit, PyMuPDF, sentence-transformers (MiniLM), ChromaDB, Gemin
 
 1. Upload a PDF in the sidebar and click **Process document**.
 2. Ask questions in the **Chat** tab. The Source box shows the supporting page.
-3. Use the **Summary** tab to generate a summary, and the **Quiz** tab to take a quiz.
+3. Use the **Summary** tab (whole document or by topic), the **Quiz** tab and the **Flashcards** tab.
 4. Open **Progress** to see your scores and weak topics.
 
 ## Testing
@@ -86,12 +87,12 @@ To check the whole backend with your key:
 python test_live.py sample_pdfs/your_notes.pdf
 ```
 
-It tests processing, a question the PDF answers, an unrelated question, the summary, the quiz and SQLite saving, and prints PASS or FAIL for each step.
+It tests processing, a question the PDF answers, an unrelated question, the summary, the quiz, flashcards, topic-wise summaries and SQLite saving, and prints PASS or FAIL for each step.
 
 ## Limitations
 
 - Scanned PDFs without text are not supported yet.
-- The summary and quiz use up to about 30,000 characters of the PDF.
+- The summaries, quiz and flashcards use up to about 30,000 characters of the PDF.
 - The free Gemini tier has rate limits, so busy periods can slow or delay answers.
 
 ## Author
